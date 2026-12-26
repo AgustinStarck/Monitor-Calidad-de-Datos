@@ -13,7 +13,10 @@ __pycache__/
 !/.env.example
 /.vscode/
 /.idea/
+/.agents/
+/.codex/
 Thumbs.db
+.DS_Store
 
 # Artefactos de Windows versionados con Git LFS. Se excluye el bundle extraído.
 /dist/*
