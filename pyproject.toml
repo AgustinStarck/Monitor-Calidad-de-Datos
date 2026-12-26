@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dataqualitylab"
+version = "1.0.0"
+description = "Aplicación de escritorio local para explorar datasets"
+readme = "README.md"
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "PySide6-Essentials>=6.10,<7",
+    "polars>=1.42.1,<2",
+    "duckdb>=1.4,<2",
+    "openpyxl>=3.1,<4",
+    "xlrd>=2,<3",
+    "defusedxml>=0.7,<1",
+    "pyarrow>=19,<30",
+    "psycopg[binary]>=3.3,<4",
+    "sqlglot>=28,<31",
+    "numpy>=2.2,<3",
+    "pandas>=2.2,<4",
+    "matplotlib>=3.10,<4",
+    "seaborn>=0.13.2,<1",
+    "scikit-learn>=1.7,<2",
+    "rapidfuzz>=3.13,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4.4", "ruff>=0.11"]
+release = ["pyinstaller==6.22.3", "Markdown>=3.8,<4"]
+
+[project.gui-scripts]
+dataqualitylab = "dataqualitylab.main:main"
+
+[tool.setuptools.packages.find]
+include = ["dataqualitylab*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+extend-exclude = [".agents"]

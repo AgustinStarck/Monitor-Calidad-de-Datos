@@ -1,0 +1,62 @@
+[
+  {
+    "cliente_id": 1,
+    "nombre": "Ana Pérez",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 2,
+    "nombre": "ANA PEREZ",
+    "segmento": "Empresas"
+  },
+  {
+    "cliente_id": 3,
+    "nombre": "Bruno Vidal",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 4,
+    "nombre": "Carla Sosa",
+    "segmento": "Empresas"
+  },
+  {
+    "cliente_id": 5,
+    "nombre": "Damián Lago",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 6,
+    "nombre": "Elena Ortiz",
+    "segmento": "Empresas"
+  },
+  {
+    "cliente_id": 7,
+    "nombre": "Fabio Costa",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 8,
+    "nombre": "Gloria Luna",
+    "segmento": "Empresas"
+  },
+  {
+    "cliente_id": 9,
+    "nombre": "Hugo Rivas",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 10,
+    "nombre": "Irene Sol",
+    "segmento": "Empresas"
+  },
+  {
+    "cliente_id": 11,
+    "nombre": "Julián Mora",
+    "segmento": "Hogar"
+  },
+  {
+    "cliente_id": 12,
+    "nombre": "Julia Mora",
+    "segmento": "Empresas"
+  }
+]
