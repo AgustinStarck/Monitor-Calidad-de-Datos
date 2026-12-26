@@ -6,5 +6,8 @@ __pycache__/
 .ruff_cache/
 build/
 
-# Artefactos de la release de Windows: instalador, ZIP portable y SHA256SUMS.txt.
-/dist/
+
+/dist/*
+!/dist/DataQualityLab-*-Windows-x64-Portable.zip
+!/dist/DataQualityLab-*-Windows-x64-Setup.exe
+!/dist/SHA256SUMS.txt

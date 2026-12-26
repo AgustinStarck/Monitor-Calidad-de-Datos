@@ -1,0 +1,2 @@
+843efe94229764b36b4ef6411ddaa328c409f8b1b882e79b84f92efe5aced9ca  DataQualityLab-1.0.0-Windows-x64-Setup.exe
+65ca3e311e43ac5511b27506b261ac46da4160685d234b8d938fca9cfc9b691a  DataQualityLab-1.0.0-Windows-x64-Portable.zip

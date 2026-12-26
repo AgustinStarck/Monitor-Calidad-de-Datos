@@ -1,0 +1,2 @@
+/dist/DataQualityLab-*-Windows-x64-Portable.zip filter=lfs diff=lfs merge=lfs -text
+/dist/DataQualityLab-*-Windows-x64-Setup.exe filter=lfs diff=lfs merge=lfs -text
