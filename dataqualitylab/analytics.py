@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from rapidfuzz import fuzz
 
+from .drift import compare_snapshots
 from .history import Comparison, compare
 from .quality import (
     checked_columns,
@@ -92,6 +93,9 @@ class Anomalies:
     limits: tuple[float, ...]
     sample: list[tuple[int, float, bool]]
     examples: list[tuple]
+    flagged_rows: np.ndarray
+    flagged_values: np.ndarray
+    flagged_scores: np.ndarray
 
 
 def anomalies(path: Path, columns: tuple[str, ...], method: str, factor: float) -> Anomalies:
@@ -142,7 +146,8 @@ def anomalies(path: Path, columns: tuple[str, ...], method: str, factor: float) 
         plotted = matrix[:, 0]
         with np.errstate(over="ignore"):
             limits = tuple(float(line * scales[0]) for line in (low, high))
-    top = np.flatnonzero(flags)
+    selected = np.flatnonzero(flags)
+    top = selected
     if len(top):
         top = top[np.argsort(-scores[top], kind="stable")[:200]]
     indices = np.unique(
@@ -158,7 +163,17 @@ def anomalies(path: Path, columns: tuple[str, ...], method: str, factor: float) 
         for i in top
     ]
     return Anomalies(
-        method, columns, len(matrix), total - len(matrix), int(flags.sum()), limits, chart, examples
+        method,
+        columns,
+        len(matrix),
+        total - len(matrix),
+        len(selected),
+        limits,
+        chart,
+        examples,
+        row_numbers[selected],
+        matrix[selected],
+        scores[selected],
     )
 
 
@@ -235,14 +250,31 @@ class DatasetComparison:
     changed: int | None
     keys: tuple[str, ...]
     key_examples: list[tuple]
+    drift: tuple
 
 
 def dataset_comparison(
-    before: Path, after: Path, schemas: tuple[dict, dict], keys: tuple[str, ...] = ()
+    before: Path,
+    after: Path,
+    schemas: tuple[dict, dict],
+    keys: tuple[str, ...] = (),
+    *,
+    thresholds=None,
 ) -> DatasetComparison:
     old, new = schemas
+
+    def report(quality, changed=None, examples=()):
+        options = {"thresholds": thresholds} if thresholds is not None else {}
+        return DatasetComparison(
+            quality,
+            changed,
+            keys,
+            list(examples),
+            compare_snapshots(before, after, quality, **options),
+        )
+
     if not keys:
-        return DatasetComparison(compare(before, after, old, new), None, keys, [])
+        return report(compare(before, after, old, new))
     with connection() as db:
         types_before, types_after = column_types(db, before), column_types(db, after)
         checked_columns(types_before, keys)
@@ -294,4 +326,4 @@ def dataset_comparison(
         original,
         revised,
     )
-    return DatasetComparison(results, counts.get("Modificada", 0), keys, examples)
+    return report(results, counts.get("Modificada", 0), examples)

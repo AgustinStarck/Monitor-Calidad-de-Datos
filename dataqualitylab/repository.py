@@ -38,6 +38,17 @@ class Catalog:
                     name TEXT NOT NULL, definition TEXT NOT NULL, created TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS rules_dataset ON quality_rules(dataset_id, created);
+                CREATE TABLE IF NOT EXISTS dataset_scores (
+                    dataset_id TEXT PRIMARY KEY REFERENCES datasets(id),
+                    measured TEXT NOT NULL, score REAL NOT NULL,
+                    completeness REAL NOT NULL, uniqueness REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sql_table_names (
+                    dataset_id TEXT PRIMARY KEY REFERENCES datasets(id),
+                    project_id TEXT NOT NULL REFERENCES projects(id),
+                    name TEXT COLLATE NOCASE NOT NULL,
+                    UNIQUE(project_id, name)
+                );
                 PRAGMA user_version = 2;
                 COMMIT;
             """)
@@ -126,12 +137,43 @@ class Catalog:
     def parquet(self, dataset_id: str) -> Path:
         return self.root / "datasets" / (UUID(dataset_id).hex + ".parquet")
 
+    def record_score(self, dataset_id, report):
+        if report.score is not None:
+            with self.connect() as db:
+                db.execute(
+                    "INSERT OR IGNORE INTO dataset_scores VALUES (?, ?, ?, ?, ?)",
+                    (dataset_id, timestamp(), report.score, report.completeness, report.uniqueness),
+                )
+
+    def dataset_score(self, dataset_id):
+        with self.connect() as db:
+            return db.execute(
+                "SELECT * FROM dataset_scores WHERE dataset_id=?", (dataset_id,)
+            ).fetchone()
+
     def active_dataset(self, project_id: str) -> str | None:
         with self.connect() as db:
             row = db.execute(
                 "SELECT value FROM preferences WHERE key=?", (f"dataset:{project_id}",)
             ).fetchone()
         return row[0] if row else None
+
+    def sql_table_names(self, project_id):
+        with self.connect() as db:
+            return dict(
+                db.execute(
+                    "SELECT dataset_id, name FROM sql_table_names WHERE project_id=?", (project_id,)
+                ).fetchall()
+            )
+
+    def set_sql_table_name(self, project_id, dataset_id, name):
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO sql_table_names (dataset_id, project_id, name) "
+                "SELECT id, project_id, ? FROM datasets WHERE project_id=? AND id=? "
+                "ON CONFLICT(dataset_id) DO UPDATE SET name=excluded.name",
+                (name, project_id, dataset_id),
+            )
 
     def workspace(self, project_id: str) -> str | None:
         with self.connect() as db:

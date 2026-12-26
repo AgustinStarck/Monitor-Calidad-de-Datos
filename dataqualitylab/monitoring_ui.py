@@ -443,6 +443,7 @@ class MonitorPage(QWidget):
         for column in metrics["schema"]:
             name = column["name"]
             score = changes.get("distances", {}).get(name)
+            delta = changes.get("missing_deltas", {}).get(name)
             details.append(
                 (
                     name,
@@ -452,11 +453,22 @@ class MonitorPage(QWidget):
                     metrics["missing_by_column"][name],
                     labels[metrics["distributions"][name]["kind"]],
                     f"{score:.3f}" if score is not None else "N/A",
+                    f"{delta:+.1f}" if delta is not None else "N/A",
                 )
             )
         tabs.addTab(
             table(
-                ("Columna", "Tipo", "Nulable", "Clave", "Faltantes", "Método", "Distancia"), details
+                (
+                    "Columna",
+                    "Tipo",
+                    "Nulable",
+                    "Clave",
+                    "Faltantes",
+                    "Método",
+                    "Distancia",
+                    "Δ faltantes (pp)",
+                ),
+                details,
             ),
             "Esquema y distribuciones",
         )
@@ -494,15 +506,27 @@ class MonitorPage(QWidget):
         dialog.setWindowTitle("Evolución de la fuente")
         layout = QVBoxLayout(dialog)
         field = QComboBox()
-        for label, name in (
-            ("Filas", "rows"),
-            ("Celdas faltantes", "missing"),
-            ("Completitud (%)", "completeness"),
-            ("Unicidad (%)", "uniqueness"),
-            ("Duración (segundos)", "seconds"),
+        for label, name, hint in (
+            ("Filas", "rows", "Detectá saltos o caídas en el volumen de registros."),
+            ("Celdas faltantes", "missing", "Detectá aumentos en la cantidad de celdas vacías."),
+            ("Completitud (%)", "completeness", "Revisá si cae la proporción de celdas presentes."),
+            ("Unicidad (%)", "uniqueness", "Revisá si cae la proporción de filas únicas."),
+            (
+                "DQ score (%)",
+                "score",
+                "Seguí el promedio de completitud y unicidad cuando ambas están disponibles.",
+            ),
+            (
+                "Duración (segundos)",
+                "seconds",
+                "Detectá ejecuciones que tardan más de lo habitual.",
+            ),
         ):
-            field.addItem(label, name)
+            field.addItem(label, (name, hint))
         layout.addWidget(field)
+        chart_help = plain("", "muted")
+        chart_help.setWordWrap(True)
+        layout.addWidget(chart_help)
         figure = Figure(facecolor=SURFACE, layout="constrained")
         canvas = FigureCanvasQTAgg(figure)
         canvas.setAccessibleName("Evolución histórica del monitor")
@@ -513,15 +537,24 @@ class MonitorPage(QWidget):
             for row in reversed(self.runs)
             if row["metrics"] and row["generation"] == record["generation"]
         ]
+        for _, metrics in history:
+            completeness, uniqueness = metrics.get("completeness"), metrics.get("uniqueness")
+            metrics["score"] = (
+                (completeness + uniqueness) / 2
+                if completeness is not None and uniqueness is not None
+                else None
+            )
 
         def draw():
             figure.clear()
             axes = figure.subplots()
+            name, hint = field.currentData()
+            chart_help.setText(f"{hint} Cada punto representa una ejecución con esa métrica.")
             data = [
-                (datetime.fromisoformat(instant).astimezone(UTC), result.get(field.currentData()))
+                (datetime.fromisoformat(instant).astimezone(UTC), result.get(name))
                 for instant, result in history
             ]
-            if data:
+            if any(value is not None for _, value in data):
                 dates, values = zip(*data, strict=True)
                 axes.plot(
                     dates,
@@ -530,9 +563,21 @@ class MonitorPage(QWidget):
                     marker="o",
                     markersize=4,
                 )
+                axes.tick_params(axis="x", labelrotation=25)
+                axes.grid(axis="y", alpha=0.2)
+            else:
+                axes.text(
+                    0.5,
+                    0.5,
+                    "Todavía no hay mediciones para esta métrica.",
+                    transform=axes.transAxes,
+                    ha="center",
+                    va="center",
+                )
+                axes.set_xticks([])
+                axes.set_yticks([])
             axes.set_ylabel(field.currentText())
             axes.set_xlabel("Fecha de ejecución (UTC)")
-            figure.autofmt_xdate()
             canvas.draw_idle()
 
         field.currentIndexChanged.connect(draw)

@@ -327,7 +327,17 @@ def detect_changes(baseline, current, spec):
                 )
             )
     distances = {}
+    missing_deltas = {}
     for name in common:
+        old_missing = baseline.get("missing_by_column", {}).get(name)
+        new_missing = current.get("missing_by_column", {}).get(name)
+        if old_missing is not None and new_missing is not None and before_rows and after_rows:
+            delta = 100 * (new_missing / after_rows - old_missing / before_rows)
+            missing_deltas[name] = delta
+            if delta >= spec.missing_threshold:
+                alerts.append(
+                    ("faltantes", "Media", f"«{name}» aumentó sus faltantes {delta:.1f} pp")
+                )
         before, after = baseline["distributions"][name], current["distributions"][name]
         if before["kind"] != after["kind"] and "none" not in (before["kind"], after["kind"]):
             alerts.append(
@@ -346,4 +356,5 @@ def detect_changes(baseline, current, spec):
         "modified": schema,
         "reordered": reordered,
         "distances": distances,
+        "missing_deltas": missing_deltas,
     }, alerts

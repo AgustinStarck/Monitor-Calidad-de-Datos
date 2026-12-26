@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -51,6 +52,7 @@ from .engine import (
     sheets,
 )
 from .filters import Condition, Filter, export_code, filter_page
+from .help_ui import HelpPage
 from .history import History
 from .monitoring_ui import MonitorPage
 from .pipeline_ui import PipelinePage
@@ -65,9 +67,10 @@ from .quality_ui import (
 )
 from .repository import Catalog
 from .revision_ui import RevisionControls
+from .rules import suggest_rules
 from .session import Session
 from .sql_ui import DEFAULT_QUERY, SqlPage
-from .theme import ERROR, GAP, STYLE, HealthHeader
+from .theme import ACCENT, ERROR, GAP, STYLE, HealthHeader
 from .windows_entry import bundle_root
 from .workers import Job
 from .wrangling_ui import WrangleControls
@@ -278,9 +281,12 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().hide()
         self.dashboard_page = DashboardPage()
         self.dashboard_page.clean.clicked.connect(self.clean_missing)
+        self.dashboard_page.history.clicked.connect(self.show_score_history)
+        self.dashboard_page.provenance.clicked.connect(self.show_provenance)
         self.profile_page = ProfilePage()
         self.profile_page.columns.currentIndexChanged.connect(self.ensure_analysis)
         self.profile_page.calculate.clicked.connect(self.calculate)
+        self.profile_page.suggestions.clicked.connect(self.propose_profile_rules)
         self.tabs.addTab(self.dashboard_page, "Dashboard")
         self.tabs.addTab(self.profile_page, "Perfil por columna")
         explorer = QWidget()
@@ -297,6 +303,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.pipeline_page, "Pipelines")
         self.monitor_page = MonitorPage(self)
         self.tabs.addTab(self.monitor_page, "Monitoreo")
+        self.help_page = HelpPage()
+        self.tabs.addTab(self.help_page, "Documentación")
         self.tabs.currentChanged.connect(self.ensure_analysis)
         self.workspace_pages = QStackedWidget()
         self.workspace_pages.addWidget(self.tabs)
@@ -683,7 +691,9 @@ class MainWindow(QMainWindow):
             self.update_navigation()
             self.refresh_datasets(session=session)
             self.sql_page.editor.setPlainText(
-                session.draft if session.draft is not None else DEFAULT_QUERY
+                session.draft
+                if session.draft not in {None, DEFAULT_QUERY}
+                else self.sql_page.default_query()
             )
         finally:
             self.restoring_session = False
@@ -704,7 +714,9 @@ class MainWindow(QMainWindow):
             self.offset,
             self.active_filter,
             self.profile_page.columns.currentText(),
-            self.sql_page.editor.toPlainText(),
+            None
+            if self.sql_page.editor.toPlainText() == self.sql_page.default_query()
+            else self.sql_page.editor.toPlainText(),
         )
         try:
             self.catalog.save_workspace(self.session_project, snapshot.serialize())
@@ -931,6 +943,12 @@ class MainWindow(QMainWindow):
         path = self.dataset_path()
         if view is self.dashboard_page and self.dashboard_report is None:
             view.reset("Calculando métricas del dataset…")
+            dataset_id = self.dataset["id"]
+
+            def measure():
+                report = dashboard(path)
+                self.catalog.record_score(dataset_id, report)
+                return report
 
             def render(report):
                 self.dashboard_report = report
@@ -941,7 +959,7 @@ class MainWindow(QMainWindow):
                 self.sync_controls()
 
             self.start_job(
-                lambda: dashboard(path),
+                measure,
                 render,
                 lambda error: view.reset(f"No se pudo calcular el dashboard. {error}"),
                 "Calculando calidad…",
@@ -965,6 +983,93 @@ class MainWindow(QMainWindow):
                 lambda error: view.pending(f"No se pudo calcular el perfil. {error}"),
                 "Calculando perfil…",
             )
+
+    def propose_profile_rules(self):
+        if self.dataset is None or self.job is not None:
+            return
+        report = self.profiles.get(self.profile_page.columns.currentText())
+        if report is None:
+            return
+        options = suggest_rules(report)
+        if not options:
+            QMessageBox.information(self, "Reglas sugeridas", "Este perfil no generó propuestas.")
+            return
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Reglas sugeridas",
+            "Elegí una propuesta para revisar y editar",
+            [label for label, _ in options],
+            editable=False,
+        )
+        if accepted:
+            root = self.history.lineage(self.dataset["id"])[-1]["id"]
+            self.revisions.add_rule(
+                root, suggestion=next(item for item in options if item[0] == choice)
+            )
+
+    def analysis_dialog(self, title, explanation, draw):
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+        from matplotlib.figure import Figure
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(850, 520)
+        layout = QVBoxLayout(dialog)
+        help_text = QLabel(explanation)
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+        figure = Figure(layout="constrained")
+        canvas = FigureCanvasQTAgg(figure)
+        layout.addWidget(canvas, 1)
+        draw(figure.subplots())
+        close = QPushButton("Cerrar")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def show_score_history(self):
+        if self.dataset is None or self.job is not None:
+            return
+        versions = self.history.lineage(self.dataset["id"])[::-1]
+
+        def measure():
+            scores = []
+            for version in versions:
+                key = version["id"]
+                stored = self.catalog.dataset_score(key)
+                if stored is None:
+                    self.catalog.record_score(key, dashboard(self.catalog.parquet(key)))
+                    stored = self.catalog.dataset_score(key)
+                scores.append(stored["score"] if stored else float("nan"))
+            return scores
+
+        def present(scores):
+            def draw(axes):
+                positions = list(range(len(versions)))
+                axes.plot(positions, scores, color=ACCENT, marker="o")
+                labels = [f"{row['imported'][:10]}\n{row['id'][:8]}" for row in versions]
+                step = max(1, (len(labels) + 7) // 8)
+                ticks = sorted({*positions[::step], positions[-1]})
+                axes.set_xticks(ticks, [labels[index] for index in ticks])
+                axes.set_ylabel("DQ score (%)")
+                axes.set_ylim(0, 105)
+                axes.grid(axis="y", alpha=0.2)
+
+            self.analysis_dialog(
+                "Historial del DQ score",
+                "Cada punto es una versión de la rama activa. El puntaje promedia completitud y "
+                "unicidad. El cumplimiento de reglas se muestra por separado.",
+                draw,
+            )
+
+        self.start_job(
+            measure, present, lambda error: self.show_error("Historial", error), "Midiendo calidad…"
+        )
+
+    def show_provenance(self):
+        if self.dataset is None or self.job is not None:
+            return
+        self.revisions.provenance()
 
     def calculate(self):
         view = self.profile_page

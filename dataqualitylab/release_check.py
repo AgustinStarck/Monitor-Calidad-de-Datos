@@ -106,7 +106,18 @@ def verify_launch(report: Path, root: Path):
             figure.subplots().plot([0, 1], [0, 1])
             canvas.draw()
             rows = window.dashboard_report.rows
-            payload.update(rows=rows, status="ok" if rows == 12 and window.isVisible() else "error")
+            window.tabs.setCurrentWidget(window.help_page)
+            help_loaded = (
+                "Cambiar nombre SQL" in window.help_page.reader.toPlainText()
+                and window.help_page.isVisible()
+            )
+            sql_default = 'FROM "clientes"' in window.sql_page.default_query()
+            payload.update(
+                rows=rows,
+                help_loaded=help_loaded,
+                sql_default=sql_default,
+                status="ok" if rows == 12 and help_loaded and sql_default else "error",
+            )
             window.close()
             app.exit(0 if payload["status"] == "ok" else 1)
 

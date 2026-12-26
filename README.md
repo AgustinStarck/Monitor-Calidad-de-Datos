@@ -1,23 +1,16 @@
-# Data Quality Lab 1.0
+# Data Quality Lab
 
-Aplicación nativa de escritorio para organizar proyectos, importar datos locales
-y explorar tablas con PySide6, Polars y DuckDB.
+Aplicación de escritorio para importar, perfilar, validar, transformar y monitorear datos tabulares. Combina un explorador local, un editor SQL y un entorno de automatización. Cada transformación guarda una versión del dataset con su procedencia. La interfaz gráfica y la CLI comparten el catálogo del proyecto.
 
-## Distribución Windows x64
+[Guía de uso](docs/MANUAL_USUARIO.md) · [Manual técnico](docs/MANUAL_TECNICO.md) · [Ejemplos reproducibles](examples/README.md) · [Roadmap](docs/ROADMAP.md)
 
-- **Instalador:** `dist/DataQualityLab-1.0.0-Windows-x64-Setup.exe`.
-- **Edición portable:** `dist/DataQualityLab-1.0.0-Windows-x64-Portable.zip`.
-  Extraé la carpeta completa y abrí `DataQualityLab.exe`.
+## Empezar
 
-El instalador y el ZIP incluyen ambos ejecutables, sus dependencias,
-manuales HTML y datasets ficticios. Desde **Ayuda** se abren la documentación
-y los ejemplos. Consultá el [manual de usuario](docs/MANUAL_USUARIO.md), el
-[manual técnico](docs/MANUAL_TECNICO.md) y los
-[recorridos con datos de demostración](examples/README.md).
+En Windows x64 podés usar el [instalador por usuario](dist/DataQualityLab-1.0.0-Windows-x64-Setup.exe) o la [edición portable](dist/DataQualityLab-1.0.0-Windows-x64-Portable.zip). Para la edición portable, extraé toda la carpeta y abrí `DataQualityLab.exe` junto a `_internal`. Los paquetes incluyen la CLI, manuales, ejemplos y datasets ficticios. La pestaña **Documentación** los abre dentro de la aplicación sin conexión.
 
-## Instalación desde el código fuente
+El repositorio almacena los binarios con Git LFS. Tras clonar, `git lfs install` y `git lfs pull` recuperan los artefactos si el directorio `dist/` contiene archivos de puntero. Las [sumas SHA-256](dist/SHA256SUMS.txt) sirven para verificar la descarga.
 
-Desde PowerShell, con Python 3.13 o 3.14 disponible:
+Para ejecutar desde el código fuente, usá Python 3.13 o 3.14. En PowerShell:
 
 ```powershell
 python -m venv .venv
@@ -25,167 +18,108 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m dataqualitylab
 ```
 
-También se puede abrir con `.\.venv\Scripts\dataqualitylab.exe`.
-La instalación descarga dependencias. La aplicación funciona localmente.
+Para probar el flujo completo, creá un proyecto, importá [ventas.csv](examples/datasets/ventas.csv) y abrí **Dashboard**. Después elegí una columna en **Perfil por columna**, revisá las reglas sugeridas y consultá los datos en **SQL**. Los [ejercicios de demostración](examples/README.md) incluyen anomalías, comparación de datasets y monitoreo.
 
-## Uso
+## Stack técnico
 
-La aplicación guarda la sesión por proyecto. Al volver a abrirlo, recupera
-el dataset activo, la vista, el filtro, la página, la columna del perfil y
-el borrador SQL. El borrador queda en el catálogo local. Las conexiones
-PostgreSQL y los resultados SQL temporales se gestionan en cada sesión.
+| Capa | Tecnología | Uso |
+| --- | --- | --- |
+| Ejecución y empaquetado Python | Python 3.13–3.14, setuptools | Entrada gráfica, CLI y configuración de dependencias en `pyproject.toml` |
+| Interfaz | PySide6 Essentials y Qt 6 | Modelos de tabla, vistas, señales, trabajos en segundo plano y documentación integrada con `QTextBrowser` |
+| Procesamiento y almacenamiento columnar | Polars, PyArrow y Parquet | Lectura lazy o streaming según el formato, escritura columnar y paginación por grupos de filas |
+| Motor analítico | DuckDB y SQLGlot | SQL sobre Parquet, métricas, transformaciones, validación de sentencias y condiciones de negocio |
+| Catálogo y conectores | SQLite con `sqlite3`, PostgreSQL con Psycopg 3 y libpq | Metadatos locales y acceso de solo lectura a fuentes configuradas |
+| Excel | openpyxl, xlrd y defusedxml | Lectura de XLSX y XLS, escritura XLSX y protección al procesar XML |
+| Estadística y gráficos | NumPy, scikit-learn, RapidFuzz, Matplotlib y Seaborn | Correlaciones, anomalías, similitud de texto, mapas de calor y gráficos exportables |
+| Código reutilizable | pandas, DuckDB, PyArrow y Psycopg | Ejecución de filtros exportados fuera de la aplicación |
+| Verificación y distribución | pytest, pytest-qt, Ruff, PyInstaller, Inno Setup, Markdown y Git LFS | Pruebas, lint, ejecutables x64, instalador, ayuda offline y almacenamiento de artefactos |
 
-1. Crea o selecciona un proyecto en el panel izquierdo.
-2. Importa archivos mediante el botón **Importar** o arrástralos sobre la ventana.
-3. Ajusta el delimitador y la codificación del CSV o selecciona la hoja del XLSX.
-   En CSV, conservar texto preserva ceros iniciales y evita inferencia numérica.
-4. Abre **Dashboard** para ver faltantes, porcentajes de calidad y duplicados.
-   En **Limpiar faltantes** puedes rellenar una columna o eliminar filas evaluando
-   las columnas elegidas. La aplicación confirma la cantidad de filas afectadas y
-   guarda el resultado como otro dataset.
-5. En **Perfil por columna**, elige una columna para ver sus estadísticas y
-   gráficos. Usa **Calcular** para ejecutar SUM, AVG, MIN, MAX, MEDIAN, COUNT o
-   COUNT DISTINCT. Si el CSV se importó como texto, puedes activar la conversión
-   explícita para SUM, AVG y MEDIAN.
-6. En **Explorador → Filtros y columnas…**, elige qué columnas mostrar y combina
-   condiciones con AND u OR. La tabla y la paginación reflejan el filtro.
-   El dashboard y el perfil siguen analizando el dataset completo.
-7. Usa **Ver código…** para copiar SQL para DuckDB o guardar un script independiente
-   para pandas, DuckDB o PostgreSQL.
+Los rangos exactos de versiones están en [pyproject.toml](pyproject.toml).
 
-## Análisis avanzado
+## Qué incluye
 
-Elegí la pregunta que querés responder. En **¿Qué columnas cambian juntas?**,
-por ejemplo, seleccioná cantidad e importe. El resultado explica el sentido
-de la asociación y cuántas filas participaron.
+| Flujo | Funciones |
+| --- | --- |
+| Importar y exportar | CSV, TSV, TXT delimitado, XLSX, XLS, JSON, JSONL, NDJSON y Parquet como entrada. CSV, XLSX y Parquet como salida, con soporte para convertir JSON tabular a Excel o CSV |
+| Explorar y perfilar | Paginación, selección de columnas, filtros AND/OR, faltantes, frecuencias, histogramas, estadísticas y agregaciones en columnas |
+| Limpiar y editar | Relleno de faltantes, eliminación de filas, edición de celdas y estructura, conversión con vista previa, deduplicación y navegación entre versiones |
+| Validar | Obligatoriedad, unicidad, expresión regular, correo, lista permitida, rango, tipo, comparación de columnas, integridad referencial, condición SQL y frescura |
+| Integrar | INNER, LEFT, RIGHT, FULL OUTER, CROSS, SEMI y ANTI JOIN, concatenación vertical u horizontal, agrupación, pivot y unpivot |
+| Consultar | Editor SQL con resaltado, autocompletado, ejecución, plan, cancelación y exportación. DuckDB para datasets del proyecto, SQLite para archivos y PostgreSQL para servidores |
+| Analizar | Correlaciones, anomalías, duplicados aproximados, comparación, schema drift, data drift, DQ score histórico y grafo de origen |
+| Automatizar | Pipelines reutilizables, exportación de código, agendas por intervalo y por cambio de archivo, informes HTML/JSON y monitoreo de bases de datos |
 
-- **Correlaciones** calcula Pearson o Spearman y muestra el mapa de calor y el
-  número de pares válidos. Podés seleccionar hasta 16 columnas numéricas.
-- **Anomalías** permite usar IQR, Z-score, MAD o Isolation Forest. El gráfico
-  destaca las filas marcadas y el detalle permite revisar sus valores.
-- **Duplicados aproximados** compara textos con un umbral de similitud y una
-  columna opcional de coincidencia exacta. Los pares se presentan para revisión.
-- **Comparar datasets** muestra cambios de filas, esquema, faltantes y calidad
-  entre dos datasets del proyecto. Podés indicar una o más claves comunes, únicas
-  y presentes. Sin claves, compara filas completas cuando los esquemas coinciden.
+## Arquitectura y persistencia
 
-La pestaña **Análisis** alterna entre el gráfico y el detalle. Podés guardar el
-gráfico como PNG. Los análisis usan el dataset completo y conservan sus archivos.
+```mermaid
+flowchart LR
+    A["Archivos locales"] --> B["Ingesta y normalización"]
+    B --> C["Snapshots Parquet"]
+    D["SQLite / PostgreSQL"] --> E["Conectores de solo lectura"]
+    E --> F["SQL y monitoreo"]
+    F -->|"Guardar resultado SQL"| C
+    C --> G["Calidad, análisis y transformaciones"]
+    G -->|"Publicar una versión"| C
+    G --> H["Exportaciones y código reutilizable"]
+    C --- I["Catálogo SQLite"]
+    F --- I
+    J["Interfaz Qt y CLI"] --- I
+    J --> G
+```
 
-## Pipelines y automatización
+- **Capas separadas.** [engine.py](dataqualitylab/engine.py) normaliza entradas y pagina registros. Los servicios de calidad, consultas, transformación y análisis operan sobre snapshots. [ui.py](dataqualitylab/ui.py) y los módulos de vista coordinan el trabajo y dibujan los resultados. [workers.py](dataqualitylab/workers.py) ejecuta operaciones en `QThreadPool` y notifica resultados o errores por señales.
+- **Catálogo local.** [repository.py](dataqualitylab/repository.py) guarda proyectos, esquemas, opciones de importación, sesiones, nombres SQL, reglas y puntajes. Los módulos de automatización y monitoreo agregan sus configuraciones, ejecuciones y alertas al catálogo. La carpeta de datos se abre desde **Proyecto → Abrir carpeta de datos**.
+- **Versiones inmutables.** La edición publica un nuevo `datasets/<uuid>.parquet` y registra el padre, la operación y sus parámetros. Deshacer y rehacer navegan por las ramas. La persistencia usa un archivo provisional y limpieza ante errores manejados. Cada versión completa ocupa espacio en disco.
+- **Recuperación.** Se guarda por proyecto el dataset, la vista, los filtros, la página, la columna perfilada y el borrador SQL. Al reabrir se valida el estado y se reconstruye la página visible. Incluí el catálogo y su carpeta de datasets al hacer un respaldo, con la aplicación y los procesos CLI detenidos.
 
-1. En **Pipelines → Nuevo…**, elegí el archivo de entrada y sus opciones de
-   lectura. Para monitorear un proceso de recepción de datos, elegí el archivo
-   original que se actualiza.
-2. Agregá pasos reutilizables de selección, filtrado, relleno, eliminación de
-   faltantes, deduplicación o agrupación. Podés reordenarlos y guardar el
-   pipeline como JSON.
-3. Usá **Ejecutar ahora**, **Repetir cada** o **Ejecutar al cambiar el archivo**.
-   Cada ejecución completada produce un Parquet y un informe HTML/JSON con
-   métricas de calidad y el resultado de cada paso. Podés abrir el informe o
-   importar la salida desde el historial.
-4. En **Exportar Python / SQL…**, guardá el código de transformación. El script
-   Python recibe el original compatible y puede guardar el resultado con
-   `-o resultado.parquet`. El SQL funciona en DuckDB con un Parquet de entrada
-   de esquema compatible.
+[Arquitectura](docs/ARCHITECTURE.md) · [Modelo de datos](docs/DATA_MODEL.md)
 
-El monitor funciona mientras la aplicación está abierta. Para programarlo con
-la ventana cerrada, usá la [guía de automatización local](docs/AUTOMATION.md).
+## Metodologías de implementación
 
-## Monitoreo de bases de datos
+### Ingesta, procesamiento y exportación
 
-1. En **Monitoreo → Nuevo monitor…**, elegí SQLite o PostgreSQL y la tabla o vista.
-2. Configurá el intervalo y los umbrales de distribución, volumen y faltantes.
-   Usá **Ejecutar ahora** para registrar la primera observación.
-3. En **Historial**, seleccioná una ejecución para revisar las filas, los
-   faltantes, la completitud, la unicidad y los cambios por columna. **Ver
-   evolución…** permite consultar estas métricas a lo largo del tiempo.
-4. En **Alertas**, revisá las diferencias frente a la última lectura exitosa y
-   los fallos de conexión o lectura. Podés marcar cada alerta como revisada.
+La ingesta de CSV y NDJSON aprovecha lectura lazy y escritura streaming. CSV permite conservar todas las columnas como texto para preservar ceros iniciales. JSON tabular se materializa. XLSX usa openpyxl en modo de lectura, con valores calculados disponibles en caché. Las hojas de al menos 150.000 celdas o dimensiones desconocidas se procesan en dos pasadas y bloques de 4.096 filas para separar inferencia y escritura.
 
-La programación funciona con la ventana abierta o mediante la CLI de
-monitoreo. Las credenciales de PostgreSQL introducidas en la aplicación
-se usan durante la sesión. [Guía de conexiones y monitoreo](docs/CONNECTORS.md)
+Para Parquet compatible, PyArrow salta grupos de filas según sus metadatos y carga solamente la página solicitada, de hasta 250 filas. DuckDB aplica proyecciones, filtros, agregaciones y operaciones relacionales. Su presupuesto predeterminado de búfer es 512 MB, ajustable con `DQL_DUCKDB_MEMORY_MB`. Las operaciones compatibles pueden usar temporales en disco.
 
-## Editar, validar y comparar
+Las exportaciones se publican desde un temporal ubicado junto al destino. CSV y Excel serializan estructuras anidadas como texto JSON y protegen celdas que podrían interpretarse como fórmulas. Parquet conserva estructuras anidadas. XLSX representa enteros largos y decimales exactos como texto para evitar pérdidas de precisión.
 
-- En **Explorador**, haz doble clic para cambiar una celda o guardar un nulo.
-  **Editar datos** permite agregar o eliminar filas, agregar, renombrar o eliminar
-  columnas y convertir tipos. Restablece el filtro antes de editar una celda o
-  fila concreta para trabajar con la posición del dataset completo.
-- **Convertir tipo** muestra ejemplos compatibles, faltantes e incompatibles
-  antes de guardar. Admite texto, entero de 64 bits, flotante, booleano, fecha
-  ISO y fecha/hora ISO. Los valores incompatibles bloquean la conversión.
-- **Duplicados** detecta grupos por las columnas que elijas. Puedes conservar
-  la primera o la última fila, o eliminar todo el grupo.
-- **Reglas** permite crear, editar y ejecutar validaciones de obligatoriedad,
-  unicidad, expresión regular, correo, lista permitida, rango y tipo. Muestra
-  porcentajes de cumplimiento y ejemplos con su número de fila.
-- **Historial** permite deshacer con Ctrl+Z, rehacer con Ctrl+Y y comparar
-  versiones. Cuando el esquema coincide, muestra las filas retiradas y
-  agregadas por coincidencia de fila completa. También compara métricas y esquema.
+### Métricas, perfil y reglas
 
-## Excel y conversión de JSON
+| Métrica | Cálculo |
+| --- | --- |
+| Faltantes | Nulos, NaN o texto vacío o compuesto solo por espacios según la normalización del motor |
+| Completitud | Celdas presentes ÷ celdas totales × 100 |
+| Duplicados excedentes | Para cada grupo idéntico, cantidad de filas menos una |
+| Unicidad | (Filas totales − duplicados excedentes) ÷ filas totales × 100 |
+| DQ score global | Promedio de completitud y unicidad |
+| Cumplimiento de reglas | Evaluaciones válidas ÷ evaluaciones ejecutadas × 100 |
 
-1. En **Importar archivos…**, abre un Excel `.xlsx` o `.xls` y selecciona su hoja.
-   Para convertir JSON, importa un `.json`, `.jsonl` o `.ndjson` tabular.
-2. Usa **Exportar…** y elige **Excel (`.xlsx`)**, **CSV** o **Parquet**.
-   Si hay un filtro activo, puedes exportar la vista o el dataset completo.
+Los cocientes sin denominador se muestran como N/A. El historial del DQ score sigue la rama activa del dataset. El cumplimiento de reglas se muestra por separado. En el perfil numérico, las estadísticas operan sobre valores finitos y se informan los infinitos.
 
-Los objetos y listas de JSON se guardan como texto JSON dentro de las celdas de
-Excel y CSV. Parquet conserva las estructuras anidadas. XLSX escribe como texto
-los enteros de 16 o más dígitos y los decimales exactos para evitar redondeo.
-El CSV antepone un apóstrofo a textos que podrían interpretarse como fórmulas
-al abrir el archivo en una hoja de cálculo.
+Las reglas se guardan como definiciones JSON por familia de versiones. Cada evaluación devuelve conteos y ejemplos. Integridad referencial compara claves presentes contra una versión concreta de otro dataset y exige tipos compatibles. Una condición SQL de negocio es una expresión escalar por fila en DuckDB con acceso acotado. Frescura compara fechas respecto al día de la ejecución y marca faltantes, fechas inválidas, futuras o demasiado antiguas. El perfil puede sugerir obligatoriedad, unicidad y categorías observadas, sujetas a confirmación del usuario.
 
-## Integración y transformación
+[Métricas](docs/DATA_QUALITY_METRICS.md) · [Transformaciones](docs/TRANSFORMATIONS.md)
 
-Abre **Integrar** desde el dataset inicial:
+### Estadística, comparación y drift
 
-- **Join entre datasets** admite INNER, LEFT, RIGHT, FULL OUTER, CROSS, SEMI y
-  ANTI, con uno o más pares de claves. La vista previa calcula coincidencias,
-  claves repetidas, cardinalidad y volumen de salida.
-- **Concatenar datasets** permite anexar filas con el mismo esquema, unir
-  esquemas por nombre o anexar columnas por posición.
-- **Agrupar y agregar** permite combinar medidas como SUM, AVG, MIN, MAX,
-  MEDIAN, COUNT y COUNT DISTINCT.
-- **Pivot** convierte categorías en columnas y agrega los valores. **Unpivot**
-  convierte columnas compatibles en filas y conserva las demás como identificadores.
+- **Correlación.** Pearson mide asociación lineal. Spearman trabaja con el orden de los valores y usa rangos promedio para empates. Cada par usa las observaciones finitas comunes y se informa cuántas participaron. El mapa de calor admite hasta 16 columnas.
+- **Anomalías.** IQR, Z-score y MAD usan un umbral configurable por columna. Isolation Forest admite varias columnas y usa una semilla fija. El gráfico puede usar una muestra y el CSV exporta todas las filas marcadas con su posición original.
+- **Similitud de texto.** Se normalizan mayúsculas, acentos y puntuación. RapidFuzz compara tokens y admite una columna de bloqueo exacto para reducir candidatos. El cálculo limita la ejecución a 500.000 pares.
+- **Comparación.** Con claves únicas, presentes y de tipos compatibles, la comparación distingue filas agregadas, retiradas y modificadas. Sin claves y con esquemas compatibles, compara multiconjuntos de filas completas.
+- **Schema drift.** Reporta altas, bajas, tipos y reordenamientos de columnas. Los monitores de base de datos incorporan nulabilidad y claves primarias cuando el origen las informa.
+- **Data drift.** Para números estima la distancia de Kolmogórov–Smirnov con 101 cuantiles. Para categorías usa Jensen–Shannon sobre 256 grupos hash. La comparación de snapshots toma hasta 5.000 filas con semilla fija. Los conteos de volumen y faltantes se calculan sobre la lectura completa. Se pueden parametrizar los umbrales de distribución, volumen y faltantes.
+- **Grafo de origen.** Recorre dependencias registradas entre revisiones, joins, concatenaciones y resultados de SQL local. Muestra DQ score y faltantes por nodo para ubicar qué paso requiere revisión. Su alcance termina en los insumos registrados.
 
-La operación guarda un dataset nuevo en el proyecto y registra su origen en el
-historial. Puedes verificar los tipos y una muestra antes de guardar.
+[Métodos estadísticos](docs/STATISTICAL_METHODS.md) · [Observabilidad y diagnóstico](docs/MANUAL_TECNICO.md#16-diagnóstico-de-cambios-y-reglas-de-negocio)
 
-## Consultas SQL
+### SQL y reproducibilidad
 
-Abre la pestaña **SQL** y elige el motor:
+DuckDB asigna nombres SQL derivados del dataset, por ejemplo `ventas_2026` para `Ventas 2026.csv`. Los nombres se pueden cambiar por proyecto y el editor propone una consulta sobre el dataset activo. El alias `datos` y los alias históricos por identificador siguen disponibles.
 
-- **Proyecto · DuckDB.** Consulta Parquet importados. `datos` referencia el
-  dataset activo y el panel lista los alias estables de las demás versiones.
-- **Archivo SQLite.** Selecciona un archivo `.db`, `.sqlite` o `.sqlite3`.
-  La aplicación lo abre en solo lectura y lista sus tablas y vistas.
-- **Servidor PostgreSQL.** Configura servidor, puerto, base, usuario y SSL.
-  La conexión usa transacciones de solo lectura y conserva la contraseña en
-  memoria durante la sesión. Puedes importar una consulta como dataset y
-  combinarla con cualquier dataset del mismo proyecto.
+DuckDB ejecuta consultas de lectura sobre los Parquet registrados. SQLite abre el archivo en modo de solo lectura y aplica un autorizador. PostgreSQL usa transacciones de solo lectura mediante Psycopg. Las consultas de vista de SQLite y PostgreSQL tienen un límite de 100.000 filas. Los resultados se escriben en Parquet temporal para paginar o exportar.
 
-Haz doble clic en una tabla para insertarla. **Ejecutar** muestra resultados
-paginados. **Ver plan** muestra el plan del motor, y **Cancelar** interrumpe una
-consulta en curso. Puedes abrir o guardar el SQL como `.sql`, exportar el
-resultado a XLSX, CSV o Parquet, o registrar el resultado como un dataset.
-SQLite y PostgreSQL admiten hasta 100.000 filas por consulta en esta versión.
-Para traer más datos, acota cada consulta por rangos y concatena los resultados.
-
-La base SQLite y los Parquet se guardan en el directorio de datos de aplicación de
-Qt. El menú **Proyecto** permite abrir esa carpeta. Cierra la aplicación antes de
-copiarla como respaldo.
-
-## Reutilizar un filtro fuera de la aplicación
-
-En **Ver código…**, guardá el script del motor elegido. El código es independiente
-de Data Quality Lab. Los scripts Python buscan `datos.parquet` al lado del script
-por defecto. Usá **Exportar… → Dataset completo → Parquet** para preparar ese
-archivo cuando hay un filtro activo. También podés indicar una ruta diferente
-o pasar el original compatible si el filtro se creó sobre una importación directa.
+**Ver código…** genera SQL para DuckDB y scripts Python para pandas, DuckDB o PostgreSQL. Los scripts Python buscan `datos.parquet` junto al script o aceptan una ruta explícita. Para importaciones directas compatibles, también pueden leer el original con sus opciones de importación. Un filtro exportado a PostgreSQL usa una tabla temporal y puede recibir la conexión en `DQL_POSTGRES_DSN`. Los filtros SQL para DuckDB resuelven su ruta de entrada desde la carpeta de trabajo.
 
 ```powershell
 python filtro_pandas.py ventas.csv -o resultado_pandas.parquet
@@ -193,19 +127,41 @@ python filtro_duckdb.py ventas.xlsx -o resultado_duckdb.parquet
 python filtro_postgres.py ventas.csv -o resultado_pg.parquet
 ```
 
-Los scripts indican sus dependencias. Para PostgreSQL, configurá la variable
-`DQL_POSTGRES_DSN` con tu conexión. El filtro se ejecuta en una tabla temporal y
-requiere permiso para crear tablas temporales. El script no guarda credenciales.
-La opción **SQL · DuckDB** genera un archivo `.sql` que usa
-`read_parquet('datos.parquet')`. DuckDB resuelve esa ruta desde la carpeta de
-trabajo. Ejecutá la consulta desde la carpeta que contiene los datos o editá
-la ruta para indicar una subcarpeta, por ejemplo `data/datos.parquet`.
+[Conectores](docs/CONNECTORS.md) · [Filtros y código reproducible](docs/MANUAL_TECNICO.md#5-filtros-y-código-reproducible)
 
-Para leer un CSV, TSV o TXT delimitado, el script reutiliza las opciones de
-importación, como separador y codificación. Para Excel utiliza la hoja elegida.
-JSON y JSON Lines se leen como registros tabulares.
+### Automatización y monitoreo
 
-Consulta [el alcance](docs/PROJECT_CHARTER.md), [la arquitectura](docs/ARCHITECTURE.md)
-y [el roadmap](docs/ROADMAP.md). Para tamaños grandes consultá los
-[benchmarks](docs/PERFORMANCE.md). Las reglas de cálculo están en
-[Métricas de calidad](docs/DATA_QUALITY_METRICS.md).
+Los pipelines se definen en JSON versionado con opciones de lectura y pasos ordenados. El compilador de [pipelines.py](dataqualitylab/pipelines.py) encadena vistas temporales de DuckDB para proyectar, filtrar, limpiar, deduplicar o agrupar. Se pueden ejecutar manualmente, por intervalo o por cambios de fecha y tamaño del archivo. Cada ejecución guarda un Parquet de salida, la definición utilizada y un informe HTML/JSON. La exportación genera Python o SQL para DuckDB con una entrada compatible.
+
+Los monitores de SQLite y PostgreSQL comparan cada observación con la referencia válida de su serie. Calculan conteos exactos durante la lectura y usan muestreo por reservorio para distribuciones. La unicidad y el DQ score de la fuente están disponibles cuando la muestra cubre la tabla. Los cambios de esquema, distribución, volumen o faltantes generan alertas locales según la configuración. Las credenciales ingresadas en el formulario permanecen en memoria durante la sesión.
+
+La interfaz y la CLI coordinan las ejecuciones mediante el catálogo SQLite. Desde la consola se puede ejecutar una tarea puntual o mantener el calendario con `watch`. La CLI también permite correr `tick` desde el Programador de tareas de Windows.
+
+```powershell
+.\DataQualityLabCLI.exe --version
+.\DataQualityLabCLI.exe automation --root "C:\ruta\catalogo" tick
+.\DataQualityLabCLI.exe monitoring --root "C:\ruta\catalogo" tick
+```
+
+[Pipelines](docs/PIPELINES.md) · [Automatización](docs/AUTOMATION.md) · [Privacidad y seguridad](docs/SECURITY.md)
+
+## Verificación y distribución
+
+La suite usa datasets ficticios, pruebas unitarias de cálculos, integración de motores y pruebas de interfaz con pytest-qt. Incluye ejecución de filtros exportados como procesos independientes, recuperación de sesión y una integración opcional con PostgreSQL real. La última verificación de esta compilación ejecutó 100 pruebas con PostgreSQL habilitado. Para habilitar esa integración en otro equipo, apuntá `DQL_TEST_PG_BIN` a la carpeta de binarios de PostgreSQL.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\ruff.exe check dataqualitylab tests
+```
+
+El [benchmark de la versión 0.8](docs/PERFORMANCE.md) registra resultados sobre datos sintéticos en Windows. La paginación de la última página de un Parquet de cuatro millones de filas pasó de 0,895 s a 0,031 s. En la importación XLSX probada, el pico de memoria bajó de 136,4 MiB a 98,3 MiB y el tiempo aumentó de 27,47 s a 43,62 s. La guía detalla el método y el comando para repetirlo.
+
+[build_windows.py](scripts/build_windows.py) usa PyInstaller en modo por carpeta e Inno Setup para construir la distribución x64. Incluye dos ejecutables, dependencias nativas, manuales offline, ejemplos, avisos de licencias y sumas SHA-256. [verify_windows.py](scripts/verify_windows.py) comprueba la CLI, abre la interfaz desde el ZIP extraído, prueba la instalación por usuario y verifica la desinstalación.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,release]"
+.\.venv\Scripts\python.exe scripts\build_windows.py --iscc "C:\ruta\ISCC.exe"
+.\.venv\Scripts\python.exe scripts\verify_windows.py --archive dist\DataQualityLab-1.0.0-Windows-x64-Portable.zip --installer dist\DataQualityLab-1.0.0-Windows-x64-Setup.exe
+```
+
+[Pruebas](docs/TESTING.md) · [Empaquetado de Windows](docs/PACKAGING.md) · [Cambios](CHANGELOG.md)

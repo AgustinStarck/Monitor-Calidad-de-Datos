@@ -186,12 +186,23 @@ class DashboardPage(QWidget):
         card, box = panel()
         self.bar_title = plain("Faltantes por columna", "section")
         box.addWidget(self.bar_title)
+        help_text = plain(
+            "Identificá las columnas que conviene revisar primero. Cada barra muestra "
+            "qué proporción de filas tiene un valor faltante en esa columna.",
+            "muted",
+        )
+        help_text.setWordWrap(True)
+        box.addWidget(help_text)
         self.bars = Bars(tone="error")
         box.addWidget(self.bars)
         result.addWidget(card)
         self.clean = QPushButton("Limpiar faltantes…")
         self.clean.setProperty("primary", True)
         result.addWidget(self.clean, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.history = QPushButton("Historial del DQ score…")
+        result.addWidget(self.history, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.provenance = QPushButton("Grafo de origen…")
+        result.addWidget(self.provenance, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
         self.reset("Selecciona un dataset para calcular sus métricas.")
 
@@ -209,6 +220,10 @@ class DashboardPage(QWidget):
         self.cards["Completitud"].setText(percent(report.completeness))
         self.cards["Unicidad"].setText(percent(report.uniqueness))
         self.cards["Índice de calidad"].setText(percent(report.score))
+        self.cards["Índice de calidad"].setAccessibleName("DQ score global")
+        self.cards["Índice de calidad"].setToolTip(
+            "DQ score global: promedio de completitud y unicidad."
+        )
         self.cards["Filas con faltantes"].setText(f"{report.rows_missing:,}")
         self.cards["Validez"].setToolTip(
             "Disponible en Reglas de calidad al ejecutar las validaciones."
@@ -292,6 +307,10 @@ class ProfilePage(QWidget):
         picker_row.addStretch()
         charts.addLayout(picker_row)
         self.chart_picker.currentIndexChanged.connect(self.chart_tabs.setCurrentIndex)
+        self.chart_help = plain("", "muted")
+        self.chart_help.setWordWrap(True)
+        charts.addWidget(self.chart_help)
+        self.chart_tabs.currentChanged.connect(self.update_chart_help)
         self.frequency = Bars()
         self.histogram = Bars()
         self.chart_tabs.addTab(self.frequency, "Valores frecuentes")
@@ -319,6 +338,8 @@ class ProfilePage(QWidget):
         self.result.setWordWrap(True)
         self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.result)
+        self.suggestions = QPushButton("Sugerir reglas desde el perfil…")
+        layout.addWidget(self.suggestions, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(card)
         layout.addWidget(chart)
         layout.addStretch()
@@ -337,7 +358,17 @@ class ProfilePage(QWidget):
         self.status.setText(status)
         self.metrics_card.hide()
         self.chart_card.hide()
+        self.suggestions.hide()
         self.result.clear()
+
+    def update_chart_help(self, index):
+        self.chart_help.setText(
+            "Cada barra cuenta los valores de un intervalo. Buscá dónde se concentran "
+            "los datos y si hay intervalos aislados."
+            if index == 1
+            else "Cada barra cuenta cuántas veces aparece uno de los valores más comunes. "
+            "Usalo para revisar categorías dominantes o variantes de escritura."
+        )
 
     def render(self, report: Profile):
         clear(self.metrics)
@@ -360,6 +391,7 @@ class ProfilePage(QWidget):
         self.chart_picker.blockSignals(False)
         self.chart_picker.setEnabled(bool(report.histogram))
         self.chart_tabs.setCurrentIndex(self.chart_picker.currentIndex())
+        self.update_chart_help(self.chart_picker.currentIndex())
         plot_height = max(
             self.frequency.minimumHeight(),
             self.histogram.minimumHeight() if report.histogram else 0,
@@ -367,6 +399,7 @@ class ProfilePage(QWidget):
         self.chart_tabs.setMinimumHeight(plot_height + 4)
         self.metrics_card.show()
         self.chart_card.show()
+        self.suggestions.show()
 
 
 def checked_list(names, checked: set[str]) -> QListWidget:

@@ -38,9 +38,9 @@ from .editing import (
 )
 from .exporting import export_dataset
 from .history import compare, parent_id
-from .quality import percentage
+from .quality import dashboard, percentage
 from .quality_ui import buttons, checked_list, checked_values, display, percent, plain
-from .rules import EXPECTED_TYPES, RULES, Rule, evaluate, save_rule
+from .rules import COMPARISONS, EXPECTED_TYPES, RULES, Rule, evaluate, save_rule
 from .theme import ERROR, VALID, WARNING
 
 
@@ -691,7 +691,15 @@ class RevisionControls:
             self.add_rule(root)
         elif action == 3:
             path = window.dataset_path()
-            self.start(lambda: evaluate(path, definitions), self.rules, "Evaluando reglas…")
+            reference_ids = {Rule(**json.loads(row["definition"])).reference for row in definitions}
+            references = {
+                key: window.catalog.parquet(key)
+                for key in reference_ids
+                if key in window.history.versions
+            }
+            self.start(
+                lambda: evaluate(path, definitions, references), self.rules, "Evaluando reglas…"
+            )
         elif action in {5, 6} and view.currentRow() >= 0:
             definition = definitions[view.currentRow()]
             if action == 6:
@@ -703,7 +711,76 @@ class RevisionControls:
                 window.dashboard_page.set_validity(None)
                 self.rules()
 
-    def add_rule(self, root, definition=None):
+    def provenance(self):
+        window = self.window
+        selected = window.dataset["id"]
+        versions = window.history.versions
+        levels, edges = window.history.provenance(selected)
+
+        def measure():
+            return {
+                key: dashboard(window.catalog.parquet(key))
+                for key in levels
+                if key in versions and window.catalog.parquet(key).is_file()
+            }
+
+        def present(reports):
+            def draw(axes):
+                positions = {}
+                depth = max(levels.values())
+                for level in range(depth + 1):
+                    items = [key for key, value in levels.items() if value == level]
+                    for index, key in enumerate(items):
+                        positions[key] = (depth - level, (index + 1) / (len(items) + 1))
+                for source, target in edges:
+                    axes.annotate(
+                        "",
+                        xy=positions[target],
+                        xytext=positions[source],
+                        arrowprops={
+                            "arrowstyle": "->",
+                            "color": "#697789",
+                            "shrinkA": 35,
+                            "shrinkB": 35,
+                        },
+                    )
+                for key, (x, y) in positions.items():
+                    version = versions.get(key)
+                    report = reports.get(key)
+                    options = json.loads(version["options"]) if version else {}
+                    action = (options.get("operation") or {}).get("action", "origen")
+                    name = version["name"] if version else "Versión ausente"
+                    summary = (
+                        f"DQ {percent(report.score)} · {report.missing_cells:,} faltantes"
+                        if report
+                        else "Sin métricas"
+                    )
+                    axes.text(
+                        x,
+                        y,
+                        f"{name[:28]}\n{action} · {key[:8]}\n{summary}",
+                        ha="center",
+                        va="center",
+                        fontsize=8,
+                        bbox={
+                            "boxstyle": "round,pad=.45",
+                            "facecolor": "#e1eaff" if key == selected else "#f2f4f7",
+                            "edgecolor": ERROR if report and report.missing_cells else "#697789",
+                        },
+                    )
+                axes.set(xlim=(-0.5, depth + 0.5), ylim=(0, 1))
+                axes.set_axis_off()
+
+            window.analysis_dialog(
+                "Grafo de origen",
+                "Las flechas van de los insumos registrados al resultado. El borde rojo indica "
+                "faltantes. Compará las métricas entre pasos para encontrar dónde aparecen.",
+                draw,
+            )
+
+        self.start(measure, present, "Leyendo el origen de los datasets…")
+
+    def add_rule(self, root, definition=None, suggestion=None):
         window = self.window
         dialog = QDialog(window)
         dialog.setWindowTitle("Editar regla de calidad" if definition else "Crear regla de calidad")
@@ -728,7 +805,17 @@ class RevisionControls:
         maximum = QLineEdit()
         expected = QComboBox()
         expected.addItems(EXPECTED_TYPES)
-        if definition:
+        reference = QComboBox()
+        for key, dataset in window.history.versions.items():
+            reference.addItem(f"{dataset['name']} · {key[:8]}", key)
+        target = QComboBox()
+        operator = QComboBox()
+        operator.addItems(COMPARISONS)
+        if suggestion:
+            name.setText(suggestion[0])
+            original = suggestion[1]
+            column.setCurrentText(original.column)
+        if definition or suggestion:
             kind.setCurrentIndex(kind.findData(original.kind))
             severity.setCurrentText(original.severity)
             if original.kind == "type":
@@ -736,37 +823,74 @@ class RevisionControls:
             else:
                 parameter.setPlainText(original.parameter)
             maximum.setText(original.maximum)
+            reference.setCurrentIndex(reference.findData(original.reference))
+            operator.setCurrentText(original.maximum)
         form.addRow("Nombre", name)
         form.addRow("Columna", column)
         form.addRow("Validación", kind)
         form.addRow("Patrón, lista o mínimo", parameter)
         form.addRow("Máximo", maximum)
         form.addRow("Tipo esperado", expected)
+        form.addRow("Dataset de referencia", reference)
+        form.addRow("Columna a comparar", target)
+        form.addRow("Operador", operator)
         form.addRow("Severidad", severity)
         form.addRow(buttons(dialog, "Guardar regla"))
 
-        def update():
+        def update(*_):
             action = kind.currentData()
-            form.setRowVisible(parameter, action in {"range", "allowed", "regex"})
+            form.setRowVisible(
+                parameter, action in {"range", "allowed", "regex", "sql", "freshness"}
+            )
             form.setRowVisible(maximum, action == "range")
             form.setRowVisible(expected, action == "type")
+            form.setRowVisible(reference, action == "foreign_key")
+            form.setRowVisible(target, action in {"compare", "foreign_key"})
+            form.setRowVisible(operator, action == "compare")
+            selected = target.currentText()
+            target.clear()
+            if action == "compare":
+                target.addItems(window.schema())
+            elif action == "foreign_key" and reference.currentData() in window.history.versions:
+                target.addItems(
+                    dict(json.loads(window.history.versions[reference.currentData()]["schema"]))
+                )
+            target.setCurrentText(selected)
+            form.labelForField(parameter).setText(
+                {
+                    "freshness": "Antigüedad máxima (días)",
+                    "sql": "Condición verdadera",
+                }.get(action, "Patrón, lista o mínimo")
+            )
             parameter.setPlaceholderText(
                 {
                     "range": "Límite mínimo",
                     "allowed": "Un valor permitido por línea",
                     "regex": "Ejemplo [A-Z]{2}[0-9]+",
+                    "sql": 'Ejemplo "importe" >= 0 AND "cantidad" > 0',
+                    "freshness": "Ejemplo 7. Las fechas futuras también incumplen.",
                 }.get(action, "")
             )
 
         kind.currentIndexChanged.connect(update)
+        reference.currentIndexChanged.connect(update)
         update()
+        if definition and original.kind in {"compare", "foreign_key"}:
+            target.setCurrentText(original.parameter)
         if dialog.exec():
+            action = kind.currentData()
+            value = {
+                "type": expected.currentText(),
+                "compare": target.currentText(),
+                "foreign_key": target.currentText(),
+            }.get(action, parameter.toPlainText())
             rule = Rule(
                 column.currentText(),
-                kind.currentData(),
-                expected.currentText() if kind.currentData() == "type" else parameter.toPlainText(),
-                maximum.text(),
+                action,
+                value,
+                operator.currentText() if action == "compare" else maximum.text(),
                 severity.currentText(),
+                (reference.currentData() or "") if action == "foreign_key" else "",
             )
             dataset_id, title = window.dataset["id"], name.text()
 

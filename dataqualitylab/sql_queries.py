@@ -1,7 +1,9 @@
 """Read-only SQL sessions and portable snapshots of their results."""
 
 import json
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -92,13 +94,58 @@ class CancelQuery:
             Thread(target=interrupt, daemon=True).start()
 
 
-def project_aliases(datasets: dict[str, dict], active: str | None) -> dict[str, str]:
+def default_table_names(datasets):
+    names = {}
+    used = {"datos"}
+    for key, dataset in datasets.items():
+        name = Path(dataset.get("name") or "tabla").stem
+        normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+        base = re.sub(r"[^a-z0-9_]+", "_", normalized).strip("_") or "tabla"
+        if base[0].isdigit() or re.fullmatch(r"d_[0-9a-f]{12,32}", base):
+            base = f"tabla_{base}"
+        base = base[:56]
+        name, suffix = base, 2
+        while name in used:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used.add(name)
+        names[key] = name
+    return names
+
+
+def validate_table_name(name, dataset, defaults, overrides):
+    name = name.strip()
+    folded = name.casefold()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,62}", name):
+        raise ValueError(
+            "Usá de 1 a 63 letras ASCII, números o guiones bajos. Empezá con una letra o _."
+        )
+    if folded == "datos" or re.fullmatch(r"d_[0-9a-f]{12,32}", folded):
+        raise ValueError("Ese nombre está reservado para las consultas existentes.")
+    if any(
+        key != dataset and alias.casefold() == folded
+        for mapping in (defaults, overrides)
+        for key, alias in mapping.items()
+    ):
+        raise ValueError("Ese nombre ya está asignado o reservado para otro dataset del proyecto.")
+    return name
+
+
+def project_aliases(
+    datasets: dict[str, dict], active: str | None, overrides: dict[str, str] | None = None
+) -> dict[str, str]:
     aliases = {}
     for dataset_id in datasets:
         alias = f"d_{dataset_id[:12]}"
         if alias in aliases:
             alias = f"d_{dataset_id}"
         aliases[alias] = dataset_id
+    aliases.update({name: key for key, name in default_table_names(datasets).items()})
+    for key, name in (overrides or {}).items():
+        if key in datasets:
+            # DuckDB resolves relation names case-insensitively, even when quoted.
+            aliases.pop(name.lower(), None)
+            aliases[name] = key
     if active in datasets:
         aliases["datos"] = active
     return aliases

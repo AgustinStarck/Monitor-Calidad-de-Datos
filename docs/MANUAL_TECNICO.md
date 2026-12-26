@@ -364,3 +364,49 @@ anteriores. En el plan original quedan como extensiones el catálogo de
 conectores REST/MySQL/SQL Server/Google Sheets, la distribución de alertas
 externas, los informes PDF, los pasos arbitrarios de pipelines y la
 programación o instalación de servicios de forma automática.
+
+## 16. Diagnóstico de cambios y reglas de negocio
+
+- **Comparación de snapshots.** `drift.py` toma muestras de hasta 5.000 filas con semilla fija
+  y reutiliza las distancias de `observability.py`. Para números calcula una aproximación de
+  Kolmogórov–Smirnov sobre cuantiles. Para categorías usa la distancia de Jensen–Shannon
+  sobre 256 grupos hash. Un grupo puede contener varias categorías. La distancia queda
+  sin valor cuando los tipos observados difieren o alguna muestra tiene menos de dos
+  observaciones válidas. Volumen y porcentajes de faltantes se calculan sobre todas
+  las filas. La comparación de snapshots detecta tipos, adiciones, eliminaciones y orden.
+  Los monitores de base de datos incorporan nulabilidad y claves de los metadatos de origen.
+- **Puntaje.** El catálogo guarda una medición por versión inmutable en `dataset_scores` al
+  calcular su dashboard o abrir su historial. El historial consulta las versiones desde
+  la raíz hasta la versión activa. El monitor calcula el mismo promedio sobre sus observaciones
+  históricas cuando dispone de unicidad y completitud.
+- **Reglas.** Las definiciones nuevas usan el esquema JSON existente. La integridad
+  referencial apunta a una versión concreta del dataset de destino, del mismo proyecto en
+  la interfaz. Las claves locales presentes deben aparecer en la referencia con el mismo
+  tipo. La regla SQL acepta una expresión escalar por fila en DuckDB. La consulta se
+  analiza antes de ejecutarla, bloquea subconsultas y limita el acceso a los Parquet
+  autorizados. Si una regla queda incompatible con una revisión, el informe la marca
+  como no evaluada y continúa con las demás. La frescura compara fechas de calendario
+  contra la fecha de la sesión DuckDB y admite el día del límite.
+- **Sugerencias y anomalías.** Las propuestas se derivan de conteos del perfil y quedan
+  pendientes de confirmación. Su validez de negocio requiere revisión. El CSV de anomalías
+  se escribe de forma atómica con UTF-8 y contiene todas las marcas, identificador de
+  versión, método y número de fila desde uno. El número de fila corresponde al snapshot
+  analizado. El puntaje de Isolation Forest se conserva en el CSV.
+- **Grafo de origen.** `History.provenance` recorre los insumos registrados en revisiones,
+  joins, concatenaciones y resultados de SQL local. La interfaz muestra el DQ score
+  y los faltantes de cada snapshot disponible para comparar pasos. La cobertura depende
+  del registro de dependencias y termina en los orígenes externos.
+
+## 17. Nombres SQL y documentación integrada
+
+`sql_queries.default_table_names` normaliza los nombres de datasets a
+identificadores SQL y resuelve duplicados con sufijos en orden de importación.
+Los nombres elegidos por el usuario se guardan en `sql_table_names` con
+unicidad por proyecto sin distinguir mayúsculas. La interfaz muestra el
+nombre preferido y genera la consulta inicial del dataset activo con el
+identificador entre comillas. Las vistas conservan los alias por ID y
+`datos` para ejecutar consultas guardadas anteriormente.
+
+`help_ui.HelpPage` renderiza Markdown local en un `QTextBrowser`. El build
+distribuye los mismos archivos en `docs/` y `examples/` junto al ejecutable.
+El selector permite navegar entre guías y abrir ejemplos sin una conexión.

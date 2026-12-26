@@ -1,7 +1,7 @@
 import csv
 import json
 import struct
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -12,8 +12,9 @@ from dataqualitylab.engine import ImportOptions, import_dataset, query_page, she
 from dataqualitylab.exporting import export_dataset
 from dataqualitylab.filters import Condition, Filter
 from dataqualitylab.history import History, compare
+from dataqualitylab.quality import dashboard, profile
 from dataqualitylab.repository import Catalog
-from dataqualitylab.rules import Rule, evaluate, save_rule
+from dataqualitylab.rules import Rule, evaluate, save_rule, suggest_rules
 
 
 @pytest.fixture
@@ -43,6 +44,62 @@ def row(catalog, project, version):
 
 def data(catalog, version):
     return query_page(catalog.parquet(version), 0, 100)
+
+
+def test_business_rules_suggestions_and_score_history(library, tmp_path):
+    catalog, project, reference = library
+    today = date.today()
+    source = tmp_path / "movimientos.json"
+    source.write_text(
+        json.dumps(
+            [
+                {"id": "001", "total": 12, "minimo": 10, "fecha": today.isoformat()},
+                {
+                    "id": "sin-cliente",
+                    "total": 9,
+                    "minimo": 10,
+                    "fecha": (today - timedelta(days=9)).isoformat(),
+                },
+                {
+                    "id": None,
+                    "total": None,
+                    "minimo": 10,
+                    "fecha": (today + timedelta(days=1)).isoformat(),
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    dataset = import_dataset(catalog, project, source, ImportOptions())
+    path = catalog.parquet(dataset)
+    rules = {
+        "Comparación": Rule("total", "compare", "minimo", ">="),
+        "Referencia": Rule("id", "foreign_key", "id", reference=reference),
+        "Personalizada": Rule("total", "sql", '"total" >= "minimo"'),
+        "Frescura": Rule("fecha", "freshness", "7"),
+    }
+    for name, rule in rules.items():
+        save_rule(catalog, dataset, dataset, name, rule)
+    definitions = [dict(item) for item in catalog.quality_rules(dataset)]
+    results = evaluate(path, definitions, {reference: catalog.parquet(reference)})
+    assert {result.name: (result.evaluated, result.failed) for result in results} == {
+        "Comparación": (3, 2),
+        "Referencia": (2, 1),
+        "Personalizada": (3, 2),
+        "Frescura": (3, 2),
+    }
+    unavailable = next(item for item in evaluate(path, definitions) if item.name == "Referencia")
+    assert unavailable.status.startswith("No evaluada")
+    with pytest.raises(ValueError, match="expresión SQL por fila"):
+        save_rule(catalog, dataset, dataset, "Subconsulta", Rule("id", "sql", "(SELECT TRUE)"))
+    suggestions = suggest_rules(profile(path, "minimo"))
+    assert [(rule.column, rule.kind) for _, rule in suggestions] == [("minimo", "required")]
+    report = dashboard(path)
+    catalog.record_score(dataset, report)
+    original_score = dict(catalog.dataset_score(dataset))
+    Catalog(catalog.root).record_score(dataset, report)
+    assert dict(catalog.dataset_score(dataset)) == original_score
+    assert original_score["score"] == report.score
 
 
 def test_cell_rows_columns_and_branch_history(library):

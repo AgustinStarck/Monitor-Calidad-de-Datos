@@ -64,6 +64,50 @@ def _batches(cursor):
         yield from rows
 
 
+def export_anomalies(catalog, destination, dataset_id, report):
+    target = checked_destination(catalog, destination)
+    if target.suffix.lower() != ".csv":
+        raise ValueError("Elegí un destino con extensión .csv.")
+    with TemporaryDirectory(dir=target.parent) as directory:
+        pending = Path(directory) / target.name
+        with pending.open("w", encoding="utf-8-sig", newline="") as output:
+            writer = csv.writer(output)
+            model_score = report.method == "Isolation Forest"
+            writer.writerow(
+                [
+                    "Dataset",
+                    "Método",
+                    "Fila",
+                    *(f"Valor: {name}" for name in report.columns),
+                    *(["Puntaje"] if model_score else []),
+                ]
+            )
+            for row, values, score in zip(
+                report.flagged_rows, report.flagged_values, report.flagged_scores, strict=True
+            ):
+                writer.writerow(
+                    [
+                        dataset_id,
+                        report.method,
+                        int(row),
+                        *map(float, values),
+                        *([float(score)] if model_score else []),
+                    ]
+                )
+        os.replace(pending, target)
+    return report.flagged
+
+
+def checked_destination(catalog, destination, *sources):
+    target = destination.absolute()
+    resolved = target.resolve()
+    if resolved.is_relative_to(catalog.root.resolve()) or any(
+        original.resolve() == resolved for original in (*catalog.protected_sources(), *sources)
+    ):
+        raise ValueError("Elige un destino distinto de los archivos de origen y del catálogo.")
+    return target
+
+
 def export_dataset(
     catalog: Catalog, dataset_id: str, destination: Path, spec: Filter | None = None
 ) -> int:
@@ -78,21 +122,10 @@ def export_snapshot(
     *,
     source: Path | None = None,
 ) -> int:
-    target = destination.absolute()
-    resolved = target.resolve()
+    target = checked_destination(catalog, destination, path, *([source] if source else []))
     extension = target.suffix.lower()
     if extension not in {".csv", ".xlsx", ".parquet"}:
         raise ValueError("Selecciona CSV, Excel (.xlsx) o Parquet.")
-    if resolved.is_relative_to(catalog.root.resolve()) or any(
-        original.resolve() == resolved
-        for original in (
-            *catalog.protected_sources(),
-            path,
-            *([source] if source is not None else []),
-        )
-    ):
-        raise ValueError("Elige un destino distinto de los archivos de origen y del catálogo.")
-
     with TemporaryDirectory(dir=target.parent) as directory, connection() as db:
         pending = Path(directory) / target.name
         query = filter_select(db, path, spec) if spec else "SELECT * FROM read_parquet(?)"

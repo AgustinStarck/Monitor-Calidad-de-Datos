@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 
+import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
@@ -13,6 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from dataqualitylab import revision_ui, sql_ui, wrangling_ui
+from dataqualitylab.analytics import dataset_comparison
+from dataqualitylab.engine import ImportOptions
 from dataqualitylab.filters import Condition, Filter
 from dataqualitylab.monitoring_ui import MonitorDialog
 from dataqualitylab.quality_ui import CodeDialog
@@ -321,10 +324,101 @@ def test_advanced_analysis_draws_and_exports_chart(qtbot, tmp_path, monkeypatch)
     assert page.figure.axes
     assert "suelen subir" in page.guidance.text()
     assert "tienden a subir juntas" in page.status.text()
+    assert "cuántos pares" in page.chart_help.text()
     output = tmp_path / "correlacion.png"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(output), "PNG (*.png)"))
     qtbot.mouseClick(page.save, Qt.MouseButton.LeftButton)
     assert output.read_bytes().startswith(b"\x89PNG\r\n")
+
+    page.mode.setCurrentIndex(1)
+    assert "50 % central" in page.method_help.text()
+    qtbot.mouseClick(window.analyze, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: window.job is None and page.result is not None, timeout=20000)
+    assert page.result.columns == ("x",)
+    assert "fuera de las líneas punteadas" in page.chart_help.text()
+    assert "0 de 3" in page.status.text()
+    page.model_method.setCurrentText("Isolation Forest")
+    assert page.factor.maximum() == 50
+    assert "combinaciones poco habituales" in page.method_help.text()
+
+    page.mode.setCurrentIndex(3)
+    path = window.dataset_path()
+    schema = dict(json.loads(window.dataset["schema"]))
+    comparison = dataset_comparison(path, path, (schema, schema))
+    page.draw(page.draw_comparison, comparison)
+    assert "Compará cada par" in page.chart_help.text()
+    page.canvas.draw()
+    axes = page.figure.axes[0]
+    assert axes.get_legend() is None
+    legend = page.figure.legends[0]
+    assert legend.get_window_extent().ymin >= axes.get_tightbbox().ymax
+    assert page.detail_choice.findText("Data drift") >= 0
+    assert page.detail_choice.findText("Schema drift") >= 0
+
+    dialogs = {}
+
+    def capture_dialog(title, explanation, draw):
+        figure = type(page.figure)()
+        axes = figure.subplots()
+        draw(axes)
+        dialogs[title] = axes
+
+    monkeypatch.setattr(window, "analysis_dialog", capture_dialog)
+    page.result = comparison
+    page.show_drift_chart()
+    assert len(dialogs["Cambios de distribución"].patches) == 3
+
+    window.show_score_history()
+    qtbot.waitUntil(lambda: "Historial del DQ score" in dialogs, timeout=15000)
+    assert dialogs["Historial del DQ score"].lines[0].get_ydata().tolist() == [100]
+    window.show_provenance()
+    qtbot.waitUntil(lambda: "Grafo de origen" in dialogs, timeout=15000)
+    assert "DQ 100" in dialogs["Grafo de origen"].texts[0].get_text()
+
+
+def test_sql_names_are_readable_renamable_and_restored(qtbot, tmp_path, monkeypatch):
+    catalog = Catalog(tmp_path / "library")
+    project = catalog.save_project("SQL legible", "")
+    first = tmp_path / "Ventas 2026.csv"
+    second = tmp_path / "Comercios.csv"
+    first.write_text("id,importe\n1,500\n", encoding="utf-8")
+    second.write_text("id,nombre\n1,Ana\n", encoding="utf-8")
+    window = MainWindow(catalog)
+    monkeypatch.setattr(window, "import_options", lambda *_: ImportOptions())
+    monkeypatch.setattr(window, "show_error", lambda title, error: pytest.fail(f"{title}: {error}"))
+    qtbot.addWidget(window)
+    window.show()
+    window.queue_files([str(first), str(second)])
+    qtbot.waitUntil(
+        lambda: window.job is None and len(catalog.datasets(project)) == 2, timeout=20000
+    )
+    sql = window.sql_page
+    sales = next(row["id"] for row in catalog.datasets(project) if row["name"] == first.name)
+    window.select_version(sales)
+    qtbot.waitUntil(lambda: window.job is None, timeout=15000)
+    window.tabs.setCurrentWidget(sql)
+    assert sql.tables.count() == 2
+    assert 'FROM "ventas_2026"' in sql.editor.toPlainText()
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("mis_ventas", True))
+    qtbot.mouseClick(sql.rename, Qt.MouseButton.LeftButton)
+    assert catalog.sql_table_names(project) == {sales: "mis_ventas"}
+    assert 'FROM "mis_ventas"' in sql.editor.toPlainText()
+    sql.editor.setPlainText("SELECT nombre, importe FROM comercios JOIN mis_ventas USING (id)")
+    qtbot.mouseClick(sql.run, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: window.job is None and sql.result is not None, timeout=20000)
+    assert sql.model.rows == [("Ana", "500")]
+    window.persist_session()
+    restored = MainWindow(Catalog(catalog.root))
+    qtbot.addWidget(restored)
+    assert restored.sql_page.table_names[sales] == "mis_ventas"
+    assert restored.sql_page.editor.toPlainText() == sql.editor.toPlainText()
+
+    window.tabs.setCurrentWidget(window.help_page)
+    assert "Cambiar nombre SQL" in window.help_page.reader.toPlainText()
+    window.help_page.topics.setCurrentText("Manual técnico")
+    assert "Nombres SQL y documentación integrada" in window.help_page.reader.toPlainText()
+    window.help_page.back.click()
+    assert window.help_page.topics.currentText() == "Guía de uso"
 
 
 def test_pipeline_configure_run_and_import_result(qtbot, tmp_path):

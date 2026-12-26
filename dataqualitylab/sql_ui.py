@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -38,9 +39,11 @@ from .sql_queries import (
     Postgres,
     Source,
     available_tables,
+    default_table_names,
     project_aliases,
     run_query,
     save_query_result,
+    validate_table_name,
 )
 from .theme import ACCENT, MUTED
 
@@ -80,15 +83,17 @@ class SqlText(QPlainTextEdit):
         self.completion.setWidget(self)
         self.completion.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.completion.activated[str].connect(self.insert_completion)
+        self.references = {}
 
-    def suggest(self, names):
+    def suggest(self, names, references=None):
+        self.references = references or {}
         self.completion.model().setStringList(sorted(set(names), key=str.casefold))
 
     def insert_completion(self, text):
         cursor = self.textCursor()
         if self.completion.completionPrefix():
             cursor.select(QTextCursor.SelectionType.WordUnderCursor)
-        cursor.insertText(text)
+        cursor.insertText(self.references.get(text, text))
         self.setTextCursor(cursor)
 
     def keyPressEvent(self, event):
@@ -160,6 +165,8 @@ class SqlPage(QWidget):
         self.window = window
         self.project = None
         self.datasets = {}
+        self.selected = None
+        self.table_names = {}
         self.aliases = {}
         self.result = None
         self.offset = 0
@@ -180,6 +187,7 @@ class SqlPage(QWidget):
         top.addWidget(self.engine)
         self.choose = self.action(top, "Elegir origen…", self.choose_source)
         self.reload = self.action(top, "Listar tablas", self.list_tables)
+        self.rename = self.action(top, "Cambiar nombre SQL…", self.rename_table)
         self.endpoint = plain("", "muted")
         top.addWidget(self.endpoint, 1)
         layout.addLayout(top)
@@ -191,6 +199,7 @@ class SqlPage(QWidget):
         self.tables.setAccessibleName("Datasets y tablas disponibles")
         self.tables.setToolTip("Doble clic para insertar la referencia SQL.")
         self.tables.itemDoubleClicked.connect(self.insert_reference)
+        self.tables.currentItemChanged.connect(lambda *_: self.update_rename())
         self.editor = SqlText()
         input_area.addWidget(self.tables)
         input_area.addWidget(self.editor)
@@ -249,13 +258,63 @@ class SqlPage(QWidget):
         return button
 
     def context(self, project, datasets, selected):
+        previous = self.default_query()
         if self.project != project:
             self.clear_result()
         self.project = project
         self.datasets = datasets
-        self.aliases = project_aliases(datasets, selected)
+        self.selected = selected
+        self.refresh_names()
         if self.engine.currentData() == "duckdb":
+            if self.editor.toPlainText() in {previous, DEFAULT_QUERY}:
+                self.editor.setPlainText(self.default_query())
             self.update_sources()
+
+    def refresh_names(self):
+        self.defaults = default_table_names(self.datasets)
+        self.overrides = self.window.catalog.sql_table_names(self.project) if self.project else {}
+        self.table_names = self.defaults | self.overrides
+        self.aliases = project_aliases(self.datasets, self.selected, self.overrides)
+
+    def default_query(self):
+        if self.engine.currentData() != "duckdb":
+            return "SELECT 1;"
+        name = self.table_names.get(self.selected)
+        return f"SELECT *\nFROM {identifier(name)}\nLIMIT 100;" if name else DEFAULT_QUERY
+
+    def update_rename(self):
+        self.rename.setEnabled(
+            self.window.job is None
+            and self.engine.currentData() == "duckdb"
+            and self.tables.currentItem() is not None
+        )
+
+    def rename_table(self):
+        item = self.tables.currentItem()
+        if item is None or self.engine.currentData() != "duckdb" or self.window.job is not None:
+            return
+        dataset = item.data(Qt.ItemDataRole.UserRole + 1)
+        old_template = self.default_query()
+        name, accepted = QInputDialog.getText(
+            self,
+            "Cambiar nombre SQL",
+            "Nombre de tabla en este proyecto",
+            text=self.table_names[dataset],
+        )
+        if not accepted:
+            return
+        try:
+            self.refresh_names()
+            name = validate_table_name(name, dataset, self.defaults, self.overrides)
+            self.window.catalog.set_sql_table_name(self.project, dataset, name)
+        except (ValueError, sqlite3.Error) as error:
+            self.window.show_error("Nombre SQL", str(error))
+            return
+        self.refresh_names()
+        self.update_sources(dataset)
+        if self.editor.toPlainText() == old_template:
+            self.editor.setPlainText(self.default_query())
+        self.status.setText(f"Nombre SQL guardado: {name}")
 
     def clear_result(self):
         if self.result:
@@ -267,36 +326,45 @@ class SqlPage(QWidget):
 
     def change_engine(self):
         self.clear_result()
-        if self.editor.toPlainText() in {DEFAULT_QUERY, "SELECT 1;"}:
-            self.editor.setPlainText(
-                DEFAULT_QUERY if self.engine.currentData() == "duckdb" else "SELECT 1;"
-            )
+        name = self.table_names.get(self.selected)
+        project_template = (
+            f"SELECT *\nFROM {identifier(name)}\nLIMIT 100;" if name else DEFAULT_QUERY
+        )
+        if self.editor.toPlainText() in {DEFAULT_QUERY, project_template, "SELECT 1;"}:
+            self.editor.setPlainText(self.default_query())
         self.update_sources()
         self.sync(self.window.job is None)
 
-    def update_sources(self):
+    def update_sources(self, selected=None):
         mode = self.engine.currentData()
         self.tables.clear()
         suggestions = []
+        references = {}
         if mode == "duckdb":
-            for alias, dataset in sorted(self.aliases.items(), key=lambda item: item[0] != "datos"):
+            for dataset, alias in self.table_names.items():
                 reference = identifier(alias)
                 item = QListWidgetItem(f"{alias}  ·  {self.datasets[dataset]['name']}", self.tables)
                 item.setData(Qt.ItemDataRole.UserRole, reference)
+                item.setData(Qt.ItemDataRole.UserRole + 1, dataset)
+                if dataset == (selected or self.selected):
+                    self.tables.setCurrentItem(item)
                 names = list(dict(json.loads(self.datasets[dataset]["schema"])))
                 item.setToolTip("\n".join(names))
                 suggestions.append(alias)
+                references[alias] = reference
                 suggestions.extend(
                     name if name.isidentifier() else identifier(name) for name in names
                 )
-            label = "Alias datos: dataset activo" if "datos" in self.aliases else ""
+            active = self.table_names.get(self.selected)
+            label = f"Dataset activo: {active}" if active else ""
         elif mode == "sqlite":
             label = self.sqlite_path.name if self.sqlite_path else ""
         else:
             config = self.postgres
             label = f"{config.user}@{config.host}:{config.port}/{config.database}" if config else ""
         self.endpoint.setText(label)
-        self.editor.suggest(suggestions)
+        self.editor.suggest(suggestions, references)
+        self.update_rename()
 
     def choose_source(self):
         mode = self.engine.currentData()
@@ -343,7 +411,7 @@ class SqlPage(QWidget):
 
     def insert_reference(self, item):
         name = item.data(Qt.ItemDataRole.UserRole)
-        if self.editor.toPlainText().strip() in {"", "SELECT 1;", DEFAULT_QUERY}:
+        if self.editor.toPlainText().strip() in {"", DEFAULT_QUERY, self.default_query()}:
             self.editor.setPlainText(f"SELECT *\nFROM {name}\nLIMIT 100;")
         else:
             self.editor.insertPlainText(name)
@@ -358,6 +426,7 @@ class SqlPage(QWidget):
         )
         self.engine.setEnabled(ready)
         self.tables.setEnabled(ready)
+        self.rename.setEnabled(ready and mode == "duckdb" and self.tables.currentItem() is not None)
         self.editor.setReadOnly(not ready)
         self.choose.setEnabled(ready and mode != "duckdb")
         self.reload.setEnabled(ready and configured and mode != "duckdb")

@@ -1,6 +1,21 @@
+/.venv/
+/.venv-*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+/.pytest_cache/
+/.ruff_cache/
+/.coverage
+/htmlcov/
+/build/
+/.env
+/.env.*
+!/.env.example
+/.vscode/
+/.idea/
+Thumbs.db
 
-
-
+# Artefactos de Windows versionados con Git LFS. Se excluye el bundle extraído.
 /dist/*
 !/dist/DataQualityLab-*-Windows-x64-Portable.zip
 !/dist/DataQualityLab-*-Windows-x64-Setup.exe

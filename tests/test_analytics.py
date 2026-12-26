@@ -1,15 +1,82 @@
+import csv
+import json
 import math
 
 import polars as pl
 import pytest
 
 from dataqualitylab.analytics import anomalies, correlations, dataset_comparison, similar_rows
+from dataqualitylab.exporting import export_anomalies
+from dataqualitylab.history import History
+from dataqualitylab.repository import Catalog
 
 
 def snapshot(tmp_path, name, values):
     path = tmp_path / (name + ".parquet")
     pl.DataFrame(values).write_parquet(path)
     return path
+
+
+def test_drift_detects_distribution_schema_order_and_missing_rates(tmp_path):
+    before = snapshot(tmp_path, "antes", {"x": [0] * 20, "y": ["a"] * 20, "vieja": [0] * 20})
+    after = snapshot(
+        tmp_path, "despues", {"y": ["b"] * 15 + [None] * 5, "x": [200] * 20, "nueva": [0] * 20}
+    )
+    report = dataset_comparison(
+        before,
+        after,
+        (
+            {"x": "Int64", "y": "String", "vieja": "Int64"},
+            {"y": "String", "x": "Int64", "nueva": "Int64"},
+        ),
+    )
+    changes, alerts, details, samples = report.drift
+    assert changes["removed"] == ["vieja"]
+    assert changes["added"] == ["nueva"]
+    assert changes["reordered"]
+    assert changes["distances"] == {"x": 1, "y": 1}
+    assert ("y", 1, 0, 25, 25, "Revisar") in details
+    assert {kind for kind, _, _ in alerts} == {"distribución", "esquema", "faltantes"}
+    assert samples == (20, 20)
+
+
+def test_anomaly_export_includes_flagged_rows_beyond_preview(tmp_path):
+    path = snapshot(tmp_path, "outliers", {"importe": [0] * 1000 + [999] * 220})
+    report = anomalies(path, ("importe",), "IQR", 1.5)
+    target = tmp_path / "anomalias.csv"
+    catalog = Catalog(tmp_path / "library")
+    assert len(report.examples) == 200
+    assert export_anomalies(catalog, target, "ventas", report) == 220
+    with target.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 220
+    assert rows[-1] == {
+        "Dataset": "ventas",
+        "Método": "IQR",
+        "Fila": "1220",
+        "Valor: importe": "999.0",
+    }
+
+
+def test_provenance_includes_join_inputs_and_only_used_sql_aliases():
+    options = {
+        "input_a": {},
+        "input_b": {},
+        "unused": {},
+        "join": {"parent_dataset": "input_a", "operation": {"right_dataset": "input_b"}},
+        "query": {
+            "operation": {
+                "query": "SELECT * FROM datos",
+                "aliases": {"datos": "join", "d_unused": "unused"},
+            }
+        },
+    }
+    history = History(
+        {key: {"id": key, "options": json.dumps(value)} for key, value in options.items()}
+    )
+    levels, edges = history.provenance("query")
+    assert levels == {"query": 0, "join": 1, "input_a": 2, "input_b": 2}
+    assert edges == [("join", "query"), ("input_a", "join"), ("input_b", "join")]
 
 
 def test_correlations_use_pairs_and_average_ties(tmp_path):
