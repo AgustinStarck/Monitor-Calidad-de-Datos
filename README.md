@@ -51,26 +51,14 @@ Los rangos exactos de versiones están en [pyproject.toml](pyproject.toml).
 
 ## Arquitectura y persistencia
 
-```mermaid
-flowchart LR
-    A["Archivos locales"] --> B["Ingesta y normalización"]
-    B --> C["Snapshots Parquet"]
-    D["SQLite / PostgreSQL"] --> E["Conectores de solo lectura"]
-    E --> F["SQL y monitoreo"]
-    F -->|"Guardar resultado SQL"| C
-    C --> G["Calidad, análisis y transformaciones"]
-    G -->|"Publicar una versión"| C
-    G --> H["Exportaciones y código reutilizable"]
-    C --- I["Catálogo SQLite"]
-    F --- I
-    J["Interfaz Qt y CLI"] --- I
-    J --> G
-```
+**Fuentes → Procesamiento → Análisis y exportación**
 
-- **Capas separadas.** [engine.py](dataqualitylab/engine.py) normaliza entradas y pagina registros. Los servicios de calidad, consultas, transformación y análisis operan sobre snapshots. [ui.py](dataqualitylab/ui.py) y los módulos de vista coordinan el trabajo y dibujan los resultados. [workers.py](dataqualitylab/workers.py) ejecuta operaciones en `QThreadPool` y notifica resultados o errores por señales.
-- **Catálogo local.** [repository.py](dataqualitylab/repository.py) guarda proyectos, esquemas, opciones de importación, sesiones, nombres SQL, reglas y puntajes. Los módulos de automatización y monitoreo agregan sus configuraciones, ejecuciones y alertas al catálogo. La carpeta de datos se abre desde **Proyecto → Abrir carpeta de datos**.
-- **Versiones inmutables.** La edición publica un nuevo `datasets/<uuid>.parquet` y registra el padre, la operación y sus parámetros. Deshacer y rehacer navegan por las ramas. La persistencia usa un archivo provisional y limpieza ante errores manejados. Cada versión completa ocupa espacio en disco.
-- **Recuperación.** Se guarda por proyecto el dataset, la vista, los filtros, la página, la columna perfilada y el borrador SQL. Al reabrir se valida el estado y se reconstruye la página visible. Incluí el catálogo y su carpeta de datasets al hacer un respaldo, con la aplicación y los procesos CLI detenidos.
+| Parte | Responsabilidad |
+| --- | --- |
+| Fuentes | Archivos locales y consultas de solo lectura a SQLite o PostgreSQL. |
+| Procesamiento | La interfaz Qt y la CLI coordinan la importación, las validaciones y las transformaciones con Polars y DuckDB. |
+| Parquet | Guarda el contenido de cada versión del dataset. Deshacer o rehacer selecciona otra versión. |
+| Catálogo SQLite | Guarda proyectos, metadatos, reglas, puntajes, sesiones, ejecuciones y alertas. |
 
 [Arquitectura](docs/ARCHITECTURE.md) · [Modelo de datos](docs/DATA_MODEL.md)
 
